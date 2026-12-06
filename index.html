@@ -1,0 +1,153 @@
+<!doctype html>
+<html lang="my">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Hair Salon Booking</title>
+<style>
+:root{font-family:system-ui,sans-serif;color:#25332a;background:#f5f3ee}
+body{margin:0}main{max-width:680px;margin:6vh auto;padding:0 20px}
+h1{font-family:Georgia,serif;font-size:clamp(2rem,6vw,3.5rem);margin-bottom:8px}
+p{line-height:1.6}section,form{padding:24px;margin:18px 0;background:white;border:1px solid #dddcd4;border-radius:16px}
+label{display:block;margin:0 0 15px;font-weight:600}input,select,button{box-sizing:border-box;font:inherit;border-radius:8px;padding:10px}
+input,select{display:block;width:100%;margin-top:6px;border:1px solid #9daca1;background:#fff;color:inherit}
+button{background:#31553e;color:white;border:0;cursor:pointer}button:disabled{opacity:.55;cursor:default}
+li{margin:12px 0;overflow-wrap:anywhere}li button{margin-left:8px}a{color:#31553e}
+#message{min-height:1.65em;font-weight:600}
+</style>
+</head>
+<body>
+<main>
+<h1 id="title">Hair Salon Booking</h1>
+<p>နေ့တိုင်း 09:00–18:00 · မြန်မာစံတော်ချိန်</p>
+<section id="calendar" hidden>
+  <h2>ဆိုင်ရှင် Calendar</h2>
+  <ul id="appointments"></ul>
+  <form id="block">
+    <h3>အချိန်ပိတ်ရန်</h3>
+    <label>စမယ့်အချိန် <input id="block-start" type="time" min="09:00" max="17:45" step="900" required></label>
+    <label>ကြာချိန် (မိနစ်) <input id="duration" type="number" min="15" max="540" step="15" value="60" required></label>
+    <button>အချိန်ပိတ်မယ်</button>
+  </form>
+</section>
+<form id="booking">
+  <label>လာမယ့်ရက် <input id="day" type="date" required></label>
+  <label>ဝန်ဆောင်မှု <select id="service" required></select></label>
+  <label>လွတ်တဲ့အချိန် <select id="slot" required></select></label>
+  <label>အမည် <input id="customer" autocomplete="name" maxlength="100" required></label>
+  <label>ဖုန်းနံပါတ် <input id="phone" type="tel" autocomplete="tel" maxlength="23" required></label>
+  <button id="submit" disabled>Booking တင်မယ်</button>
+</form>
+<p id="message" role="status"></p>
+</main>
+<script>
+const get = id => document.getElementById(id);
+const owner = location.pathname === '/owner';
+const message = value => { get('message').textContent = value; };
+const json = (method, value) => ({ method, headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(value) });
+
+async function api(path, options) {
+  const response = await fetch(path, options);
+  const data = await response.json();
+  if (!response.ok) throw new Error(data.error);
+  return data;
+}
+
+let generation = 0;
+async function refresh() {
+  const request = ++generation;
+  const day = get('day').value;
+  get('submit').disabled = true;
+  get('slot').replaceChildren(new Option('အချိန်စာရင်း ဖတ်နေပါတယ်…', ''));
+  if (owner) get('appointments').replaceChildren();
+  if (!day) return;
+  const query = '?' + new URLSearchParams({ day, service: get('service').value });
+  const [slots, rows] = await Promise.all([
+    api('/api/slots' + query),
+    owner ? api('/api/owner/day' + query) : [],
+  ]);
+  if (request !== generation) return;
+  get('slot').replaceChildren(...(slots.length
+    ? [new Option('အချိန်ရွေးပါ', ''), ...slots.map(slot => new Option(slot.label, slot.start))]
+    : [new Option('လွတ်တဲ့အချိန် မရှိပါ', '')]));
+  get('submit').disabled = !slots.length;
+  if (!owner) return;
+  const entries = rows.map(row => {
+    const item = document.createElement('li');
+    item.textContent = [row.from + '–' + row.to, row.service, row.customer, row.phone].filter(Boolean).join(' · ');
+    const status = { pending: 'ပို့ရန်စောင့်နေသည်', sent: 'ပို့ပြီး', failed: 'ပို့မရပါ' }[row.telegram_status];
+    if (status) item.append(' · Telegram: ' + status);
+    if (row.telegram_status === 'failed') {
+      const retry = document.createElement('button');
+      retry.textContent = 'ပြန်ပို့ရန်';
+      retry.onclick = async () => {
+        try {
+          await api('/api/owner/appointments/' + row.id + '/retry-alert', json('POST', {}));
+          message('Telegram alert ပြန်ပို့ရန် စာရင်းသွင်းပြီးပါပြီ။');
+          await refresh();
+        } catch (error) { message(error.message); }
+      };
+      item.append(retry);
+    }
+    const cancel = document.createElement('button');
+    cancel.textContent = 'ဖယ်ရန်';
+    cancel.onclick = async () => {
+      if (!confirm('ဒီအချိန်ကို calendar ကနေ ဖယ်မလား?')) return;
+      try {
+        await api('/api/owner/appointments/' + row.id, { method: 'DELETE' });
+        await refresh();
+      } catch (error) { message(error.message); }
+    };
+    item.append(cancel);
+    return item;
+  });
+  if (!entries.length) {
+    const empty = document.createElement('li');
+    empty.textContent = 'ဒီရက်အတွက် booking မရှိသေးပါ။';
+    entries.push(empty);
+  }
+  get('appointments').replaceChildren(...entries);
+}
+
+for (const field of ['day', 'service']) get(field).onchange = () => refresh().catch(error => message(error.message));
+get('booking').onsubmit = async event => {
+  event.preventDefault();
+  get('submit').disabled = true;
+  try {
+    const booking = await api(owner ? '/api/owner/book' : '/api/book', json('POST', {
+      day: get('day').value, start: Number(get('slot').value), service: get('service').value,
+      customer: get('customer').value, phone: get('phone').value,
+    }));
+    message('Booking အတည်ပြုပြီးပါပြီ။ #' + booking.id + ' · ' + booking.day + ' · ' + booking.time);
+    get('customer').value = '';
+    get('phone').value = '';
+  } catch (error) { message(error.message); }
+  await refresh().catch(error => message(error.message));
+};
+get('block').onsubmit = async event => {
+  event.preventDefault();
+  const [hour, minute] = get('block-start').value.split(':').map(Number);
+  try {
+    await api('/api/owner/block', json('POST', { day: get('day').value, start: hour * 60 + minute, duration: Number(get('duration').value) }));
+    message('အချိန်ပိတ်ပြီးပါပြီ။');
+    await refresh();
+  } catch (error) { message(error.message); }
+};
+
+(async () => {
+  const { services, today } = await api('/api/services');
+  get('day').value = today;
+  if (!owner) get('day').min = today;
+  if (owner) {
+    get('title').textContent = 'Hair Salon Booking Calendar';
+    get('booking').before(get('day').closest('label'));
+    get('calendar').before(get('day').closest('label'));
+    get('calendar').hidden = false;
+    get('submit').textContent = 'Walk-in ထည့်မယ်';
+  }
+  get('service').replaceChildren(...Object.entries(services).map(([name, minutes]) => new Option(name + ' · ' + minutes + ' မိနစ်', name)));
+  await refresh();
+})().catch(error => message(error.message));
+</script>
+</body>
+</html>

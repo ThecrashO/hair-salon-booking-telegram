@@ -1,0 +1,58 @@
+{
+  "name": "Salon Booking Telegram Alerts",
+  "nodes": [
+    {
+      "name": "Booking Webhook",
+      "type": "n8n-nodes-base.webhook",
+      "typeVersion": 2.1,
+      "parameters": {
+        "httpMethod": "POST",
+        "path": "salon-booking-telegram",
+        "authentication": "headerAuth",
+        "responseMode": "lastNode",
+        "options": {}
+      },
+      "position": [
+        0,
+        0
+      ],
+      "id": "5579362f-d4f0-44ad-a817-dee6d71b12f2",
+      "webhookId": "312fec1e-d398-4b71-91af-472b81237113"
+    },
+    {
+      "name": "Send Telegram Alert",
+      "type": "n8n-nodes-base.telegram",
+      "typeVersion": 1.2,
+      "parameters": {
+        "resource": "message",
+        "operation": "sendMessage",
+        "chatId": "YOUR_TELEGRAM_CHAT_ID",
+        "text": "={{ 'New salon booking #' + $json.body.bookingId + '\\n' + $json.body.service + '\\n' + $json.body.date + ' · ' + $json.body.time + ' (Yangon)' }}",
+        "additionalFields": {
+          "appendAttribution": false
+        }
+      },
+      "position": [
+        260,
+        0
+      ],
+      "id": "511a7053-7196-4167-853f-de34d9848a7f"
+    }
+  ],
+  "connections": {
+    "Booking Webhook": {
+      "main": [
+        [
+          {
+            "node": "Send Telegram Alert",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "settings": {
+    "executionOrder": "v1"
+  }
+}
